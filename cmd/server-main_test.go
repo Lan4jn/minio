@@ -19,6 +19,8 @@ package cmd
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -77,29 +79,30 @@ func TestServerConfigFile(t *testing.T) {
 func TestNewObjectLayer(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	// Tests for ErasureSD object layer.
-	nDisks := 1
-	disks, err := getRandomDisks(nDisks)
-	if err != nil {
-		t.Fatal("Failed to create drives for the backend")
-	}
-	defer removeRoots(disks)
+	defer setObjectLayer(nil)
+	// Tests for single path FS object layer.
+	disk := t.TempDir()
+	mustCreateLegacyFSFormat(t, disk)
 
-	obj, err := newObjectLayer(ctx, mustGetPoolEndpoints(0, disks...))
+	obj, err := newObjectLayer(ctx, mustGetPoolEndpoints(0, disk))
 	if err != nil {
 		t.Fatal("Unexpected object layer initialization error", err)
 	}
 
-	_, ok := obj.(*erasureServerPools)
+	_, ok := obj.(*FSObjects)
 	if !ok {
 		t.Fatal("Unexpected object layer detected", reflect.TypeOf(obj))
+	}
+
+	if got := newObjectLayerFn(); got == nil {
+		t.Fatal("expected global object layer to be set for fs backend")
 	}
 
 	// Tests for Erasure object layer initialization.
 
 	// Create temporary backend for the test server.
-	nDisks = 16
-	disks, err = getRandomDisks(nDisks)
+	nDisks := 16
+	disks, err := getRandomDisks(nDisks)
 	if err != nil {
 		t.Fatal("Failed to create drives for the backend")
 	}
@@ -113,5 +116,19 @@ func TestNewObjectLayer(t *testing.T) {
 	_, ok = obj.(*erasureServerPools)
 	if !ok {
 		t.Fatal("Unexpected object layer detected", reflect.TypeOf(obj))
+	}
+}
+
+func mustCreateLegacyFSFormat(t *testing.T, disk string) {
+	t.Helper()
+
+	fsFormatPath := pathJoin(disk, minioMetaBucket, formatConfigFile)
+	if err := os.MkdirAll(filepath.Dir(fsFormatPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const formatJSON = `{"version":"1","format":"fs","id":"test-deployment-id","fs":{"version":"2"}}`
+	if err := os.WriteFile(fsFormatPath, []byte(formatJSON), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }

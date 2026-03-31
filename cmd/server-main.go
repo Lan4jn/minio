@@ -945,6 +945,16 @@ func serverMain(ctx *cli.Context) {
 		if err != nil {
 			logFatalErrs(err, Endpoint{}, true)
 		}
+
+		if newObject != nil && newObject.BackendInfo().Type == madmin.FS {
+			globalIsErasure = false
+			globalIsDistErasure = false
+			globalIsErasureSD = false
+		}
+
+		if newObject != nil && globalLeaderLock == nil {
+			globalLeaderLock = newSharedLock(GlobalContext, newObject, "leader.lock")
+		}
 	})
 
 	for _, n := range globalNodes {
@@ -1197,5 +1207,15 @@ func serverMain(ctx *cli.Context) {
 
 // Initialize object layer with the supplied disks, objectLayer is nil upon any error.
 func newObjectLayer(ctx context.Context, endpointServerPools EndpointServerPools) (newObject ObjectLayer, err error) {
+	if endpointServerPools.NEndpoints() == 1 {
+		newObject, err = NewFSObjectLayer(ctx, endpointServerPools[0].Endpoints[0].Path)
+		if err == nil {
+			return newObject, nil
+		}
+		if err != nil && err != errFreshDisk {
+			return nil, err
+		}
+	}
+
 	return newErasureServerPools(ctx, endpointServerPools)
 }
